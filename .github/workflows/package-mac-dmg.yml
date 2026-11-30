@@ -1,0 +1,71 @@
+name: Package Mac DMG
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: package-mac-dmg
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: macos-15
+    steps:
+      - name: Download current app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist stage
+          gh release download latest-mac --repo padchadayni/padcha-downloads -p padchaUploader-mac-arm64.zip -p padchaUploader-mac-arm64.zip.sha256 -D dist
+          (cd dist && shasum -a 256 -c padchaUploader-mac-arm64.zip.sha256)
+          ditto -x -k dist/padchaUploader-mac-arm64.zip stage
+          codesign --verify --deep --strict stage/padchaUploader.app
+          ln -s /Applications stage/Applications
+      - name: Configure drag-to-install window
+        run: |
+          python3 -m venv dmg-tools
+          dmg-tools/bin/pip install ds-store==1.3.1
+          dmg-tools/bin/python - <<'PY'
+          from ds_store import DSStore
+          with DSStore.open('stage/.DS_Store', 'w+') as store:
+              store['.']['bwsp'] = {
+                  'ShowStatusBar': False, 'ShowToolbar': False, 'ShowSidebar': False,
+                  'ShowPathbar': False, 'ShowTabView': False, 'ContainerShowSidebar': False,
+                  'WindowBounds': '{{200, 180}, {640, 360}}',
+              }
+              store['.']['icvp'] = {
+                  'viewOptionsVersion': 1, 'backgroundType': 0, 'iconSize': 100.0,
+                  'textSize': 14.0, 'gridSpacing': 100.0,
+                  'gridOffsetX': 0.0, 'gridOffsetY': 0.0,
+                  'arrangeBy': 'none', 'labelOnBottom': True,
+                  'showIconPreview': True, 'showItemInfo': False,
+              }
+              store['.']['vstl'] = ('type', b'icnv')
+              store['.']['vSrn'] = ('long', 1)
+              store['padchaUploader.app']['Iloc'] = (170, 170)
+              store['Applications']['Iloc'] = (470, 170)
+          PY
+      - name: Create and verify DMG
+        run: |
+          hdiutil create -volname 'padchaUploader - Drag to Applications' -srcfolder stage -fs HFS+ -format UDZO -ov dist/padchaUploader-mac-arm64.dmg
+          hdiutil verify dist/padchaUploader-mac-arm64.dmg
+          mkdir mounted
+          hdiutil attach dist/padchaUploader-mac-arm64.dmg -readonly -nobrowse -mountpoint "$PWD/mounted"
+          trap 'hdiutil detach "$PWD/mounted"' EXIT
+          test "$(readlink mounted/Applications)" = /Applications
+          codesign --verify --deep --strict mounted/padchaUploader.app
+          test -f mounted/.DS_Store
+          dmg-tools/bin/python - <<'PY'
+          from ds_store import DSStore
+          with DSStore.open('mounted/.DS_Store', 'r') as store:
+              assert store['padchaUploader.app']['Iloc'] == (170, 170)
+              assert store['Applications']['Iloc'] == (470, 170)
+          PY
+          (cd dist && shasum -a 256 padchaUploader-mac-arm64.dmg > padchaUploader-mac-arm64.dmg.sha256)
+      - name: Publish DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload latest-mac dist/padchaUploader-mac-arm64.dmg dist/padchaUploader-mac-arm64.dmg.sha256 --repo padchadayni/padcha-downloads --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: padchaUploader-dmg
+          path: dist/*.dmg*
