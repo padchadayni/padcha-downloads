@@ -1,0 +1,23 @@
+name: Publish Mac build from branch
+# One-off publishing path: a maintainer pushes a verified build to a temporary
+# publish-mac-* branch; this job checks it and replaces the latest-mac assets.
+on:
+  push:
+    branches: ['publish-mac-*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify checksums and publish to latest-mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd publish
+          sha256sum -c padchaUploader-mac-arm64.zip.sha256
+          sha256sum -c padchaUploader-mac-arm64.dmg.sha256
+          gh release upload latest-mac padchaUploader-mac-arm64.zip padchaUploader-mac-arm64.zip.sha256 \
+            padchaUploader-mac-arm64.dmg padchaUploader-mac-arm64.dmg.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit latest-mac --repo "$GITHUB_REPOSITORY" --title "padchaUploader for Mac v0.1.8"
